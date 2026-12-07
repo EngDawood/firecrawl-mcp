@@ -8,5 +8,5 @@ compatibility_flags = ["nodejs_compat"]
 # Create it with:  wrangler kv namespace create FIRECRAWL_KEYS_KV
 # then replace the placeholder id below with the real id.
 kv_namespaces = [
-  { binding = "FIRECRAWL_KEYS_KV", id = "00000000000000000000000000000000" }
+  { binding = "FIRECRAWL_KEYS_KV", id = "5b98c8f77dea47048335bf6c18d052c5" }
 ]
