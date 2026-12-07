@@ -1,0 +1,12 @@
+name = "firecrawl-multi-key-mcp"
+main = "src/index.ts"
+compatibility_date = "2026-12-07"
+compatibility_flags = ["nodejs_compat"]
+
+# KV namespace holding Firecrawl API keys, the admin password hash,
+# sessions and the MCP bearer token. NO Worker secrets are used.
+# Create it with:  wrangler kv namespace create FIRECRAWL_KEYS_KV
+# then replace the placeholder id below with the real id.
+kv_namespaces = [
+  { binding = "FIRECRAWL_KEYS_KV", id = "00000000000000000000000000000000" }
+]
