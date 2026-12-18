@@ -6,13 +6,14 @@
  *   /dashboard   -> key-management dashboard (setup / login / app)
  *   /api/*       -> dashboard JSON API
  *   /mcp         -> Firecrawl MCP server (Streamable HTTP, bearer token)
+ *   /v2/scrape   -> REST single-page scrape (separate service token)
  *
- * No Worker secrets: keys, the admin password hash, sessions and the MCP
- * token all live in the FIRECRAWL_KEYS_KV namespace.
+ * Upstream keys, dashboard authentication and the MCP token live in KV.
  */
 
 import { handleDashboardRequest } from './dashboard';
 import { handleMcpRequest } from './mcp';
+import { handleRestScrape } from './rest';
 import type { Env } from './types';
 
 export default {
@@ -23,6 +24,9 @@ export default {
     }
     if (url.pathname === '/dashboard' || url.pathname.startsWith('/api/')) {
       return handleDashboardRequest(request, env);
+    }
+    if (url.pathname === '/v2/scrape') {
+      return handleRestScrape(request, env);
     }
     if (url.pathname === '/mcp') {
       return handleMcpRequest(request, env);
