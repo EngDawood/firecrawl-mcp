@@ -4,7 +4,7 @@
  * - Admin password: first visit sets it; only a salted SHA-256 hash is stored.
  * - Sessions: random token in KV (30 days), carried in an HttpOnly cookie.
  * - MCP bearer token: generated at setup, stored in KV, shown in the
- *   dashboard for the MCP client config. No Worker secrets anywhere.
+ *   dashboard for the MCP client config. REST has its own, separate secret.
  */
 
 const ADMIN_KV_KEY = 'admin';

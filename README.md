@@ -4,9 +4,9 @@ A Cloudflare Worker that serves a **Firecrawl MCP server (Streamable HTTP)**
 rotating across **multiple Firecrawl API keys from different accounts**,
 with a **dashboard UI** to manage the keys.
 
-- Keys live **only in Cloudflare KV** — no `wrangler secret put`, no keys in
-  env vars, `wrangler.toml`, code, tests or files. Keys are added **only via
-  the dashboard** after deploy.
+- **Upstream Firecrawl keys** live only in Cloudflare KV and are added
+  through the dashboard. The optional REST endpoint uses a separate Worker
+  secret to authenticate its clients.
 - Dashboard (`GET /dashboard`): lists **every saved key in full** (with a Copy
   button each), append-only Add (one field, paste, Add — never re-enter old
   keys), per-key Remove and Enable/Disable.
@@ -141,6 +141,31 @@ Then, in the browser:
 Later visits to `/dashboard` ask for the admin password. The **Regenerate
 token** button replaces the MCP token (the old one stops working at once).
 
+## Optional REST scrape endpoint
+
+`POST /v2/scrape` accepts `application/json` with `url`, optional `formats`
+(`markdown`, `rawHtml`, `html`; default `markdown`), and optional `waitFor`
+(0–10000 ms). It returns `{ "success": true, "data": { "markdown": "..." } }`
+with the content fields supplied by upstream, or a non-2xx response with
+`{ "success": false, "error": "..." }`. No other REST routes, custom request
+headers, browser actions, or arbitrary Firecrawl options are exposed.
+
+Set `SCRAPE_SERVICE_TOKEN` as a Worker secret: a separately generated 32-byte
+random value encoded as 64 lowercase hex characters. Send it only in
+`Authorization: Bearer <token>`. It is not the dashboard or MCP token, and
+is not accepted at `/mcp`. Set `SCRAPE_ALLOWED_HOSTS` as a comma-separated
+runtime variable of exact destination hostnames, without schemes, paths, or
+wildcards. Use hosts you are authorized to scrape. The route stays off until
+both are set and only accepts initial HTTPS URLs on those hosts. Firecrawl
+handles any redirects on the destination side.
+
+REST uses the existing enabled KV key pool in round-robin order. It tries the
+next key only after a Firecrawl `402` or `429`, not after an ambiguous or
+access-denied result. Successful calls still use hosted Firecrawl credits.
+MCP and dashboard behavior are unchanged. An unauthenticated POST should
+get `401` once configured; an authenticated POST with `{}` should get `400`.
+Neither check initiates a scrape.
+
 ## Local development
 
 ```bash
@@ -152,8 +177,8 @@ npm run dev       # wrangler dev --local (miniflare KV), http://localhost:8787
 
 ## Security notes
 
-- **No secrets in this repo.** There is deliberately no `wrangler secret put`
-  step, no `.dev.vars`, no keys in code or tests. The placeholder KV id in
+- **Do not commit credentials.** Put the REST service token in the Worker’s
+  secret binding, and add upstream keys only in the dashboard. The KV id in
   `wrangler.toml` is not a credential.
 - **Keys are shown in full in the dashboard by design** (the user asked for
   visible keys with Copy buttons). Anyone with the admin password can see

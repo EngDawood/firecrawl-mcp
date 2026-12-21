@@ -59,6 +59,8 @@ export type FirecrawlRequest = {
   /** Path under /v2, e.g. '/scrape'. */
   path: string;
   body?: unknown;
+  /** REST only: a shared deadline and failover after explicit quota/rate-limit rejection only. */
+  scrapePolicy?: { signal: AbortSignal };
   /** Affinity resource, e.g. 'crawl:abc123' — follow-ups reuse the creating key. */
   resource?: string;
   /** Extract affinity resource id(s) from a successful JSON response. */
@@ -103,6 +105,7 @@ export class FirecrawlClient {
       }
     }
 
+    req.scrapePolicy?.signal.throwIfAborted();
     const rotation = await this.store.takeRotation();
     if (rotation.length === 0) {
       throw new Error('No Firecrawl API keys configured. Add one in the dashboard first.');
@@ -110,9 +113,15 @@ export class FirecrawlClient {
 
     let lastError: unknown;
     for (const entry of rotation) {
+      req.scrapePolicy?.signal.throwIfAborted();
       try {
         return await this.attempt(req, entry);
       } catch (error) {
+        if (req.scrapePolicy) {
+          if (!(error instanceof FirecrawlError) || (error.status !== 402 && error.status !== 429)) throw error;
+          lastError = error;
+          continue;
+        }
         if (error instanceof FirecrawlError && !RETRYABLE_STATUSES.has(error.status)) throw error;
         lastError = error;
         // Retryable: wait out Retry-After (capped at 10s) then try the next key.
@@ -141,7 +150,8 @@ export class FirecrawlClient {
               Authorization: `Bearer ${entry.value}`,
             },
         body: bodyInit,
-        signal: AbortSignal.timeout(60_000),
+        signal: req.scrapePolicy?.signal ?? AbortSignal.timeout(60_000),
+        ...(req.scrapePolicy ? { redirect: 'error' as const } : {}),
       });
     } catch (error) {
       // Network error / timeout: retryable, fail over to the next key.
