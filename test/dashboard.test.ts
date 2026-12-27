@@ -1,5 +1,5 @@
 import { describe, it, expect, beforeEach } from 'vitest';
-import { FakeKV, testEnv, type TestEnv } from './helpers';
+import { FakeKV, FakeRateLimiter, testEnv, type TestEnv } from './helpers';
 import { handleDashboardRequest } from '../src/dashboard';
 import { setupAdmin, createSession, sessionCookie } from '../src/auth';
 
@@ -141,5 +141,64 @@ describe('Dashboard HTTP (setup / login / keys API)', () => {
     const cookie = await authedCookie(kv);
     const authed = await handleDashboardRequest(req('/api/nope', { headers: { Cookie: cookie } }), env);
     expect(authed.status).toBe(404);
+  });
+
+  it('POST /api/login is rate limited per client IP: 429 + Retry-After once the allowance is used up', async () => {
+    await setupAdmin(kv as unknown as KVNamespace, PASSWORD);
+    const limiter = new FakeRateLimiter(2);
+    const limitedEnv = testEnv(kv, limiter);
+    const attempt = (password: string) =>
+      handleDashboardRequest(
+        req('/api/login', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json', 'cf-connecting-ip': '203.0.113.7' },
+          body: JSON.stringify({ password }),
+        }),
+        limitedEnv,
+      );
+    expect((await attempt('nope-nope-nope')).status).toBe(401);
+    expect((await attempt('nope-nope-nope')).status).toBe(401);
+    // Even the correct password is refused once limited — the check runs
+    // before password verification, so guessing cannot continue.
+    const blocked = await attempt(PASSWORD);
+    expect(blocked.status).toBe(429);
+    expect(blocked.headers.get('Retry-After')).toBe('60');
+    expect(((await blocked.json()) as { error: string }).error).toContain('Too many login attempts');
+    expect(blocked.headers.get('Set-Cookie')).toBeNull();
+    expect(limiter.keys).toEqual([
+      'firecrawl-mcp:login:203.0.113.7',
+      'firecrawl-mcp:login:203.0.113.7',
+      'firecrawl-mcp:login:203.0.113.7',
+    ]);
+  });
+
+  it('POST /api/login without a client IP shares one fallback bucket; other IPs keep their own allowance', async () => {
+    await setupAdmin(kv as unknown as KVNamespace, PASSWORD);
+    const limiter = new FakeRateLimiter(1);
+    const limitedEnv = testEnv(kv, limiter);
+    const attempt = (ip?: string) =>
+      handleDashboardRequest(
+        req('/api/login', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json', ...(ip ? { 'cf-connecting-ip': ip } : {}) },
+          body: JSON.stringify({ password: 'nope-nope-nope' }),
+        }),
+        limitedEnv,
+      );
+    expect((await attempt()).status).toBe(401);
+    expect((await attempt()).status).toBe(429);
+    expect((await attempt('198.51.100.9')).status).toBe(401);
+    expect(limiter.keys).toEqual([
+      'firecrawl-mcp:login:unknown',
+      'firecrawl-mcp:login:unknown',
+      'firecrawl-mcp:login:198.51.100.9',
+    ]);
+  });
+
+  it('login page surfaces the server error (so a 429 is not shown as "Wrong password.")', async () => {
+    await setupAdmin(kv as unknown as KVNamespace, PASSWORD);
+    const res = await handleDashboardRequest(req('/dashboard'), env);
+    const html = await res.text();
+    expect(html).toContain('data.error');
   });
 });

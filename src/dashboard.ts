@@ -50,6 +50,29 @@ async function authed(request: Request, env: Env): Promise<boolean> {
   return token ? verifySession(env.FIRECRAWL_KEYS_KV, token) : false;
 }
 
+/**
+ * Login attempts allowed per client IP per minute. The limit itself lives
+ * in wrangler.toml ([[ratelimits]] LOGIN_RATE_LIMITER: 5 per 60s); this
+ * constant only feeds the Retry-After header, so keep the two in step.
+ * Cloudflare counts are approximate and per location — this slows password
+ * guessing down, it is not a strict global cap.
+ */
+const LOGIN_RETRY_AFTER_SECONDS = 60;
+
+/**
+ * True when this login attempt may proceed. Checked before the password is
+ * verified, so a limited client cannot keep guessing. Keyed on the client
+ * IP (cf-connecting-ip, set by Cloudflare); requests without one share a
+ * single fallback bucket. No binding (local dev/tests) means no limiting.
+ */
+async function loginAllowed(request: Request, env: Env): Promise<boolean> {
+  const limiter = env.LOGIN_RATE_LIMITER;
+  if (!limiter) return true;
+  const ip = request.headers.get('cf-connecting-ip')?.trim() || 'unknown';
+  const { success } = await limiter.limit({ key: `firecrawl-mcp:login:${ip}` });
+  return success;
+}
+
 async function readJson(request: Request): Promise<Record<string, unknown>> {
   try {
     const data: unknown = await request.json();
@@ -91,6 +114,13 @@ export async function handleDashboardRequest(request: Request, env: Env): Promis
   }
 
   if (url.pathname === '/api/login' && request.method === 'POST') {
+    if (!(await loginAllowed(request, env))) {
+      return json(
+        { error: 'Too many login attempts. Wait a minute and try again.' },
+        429,
+        { 'Retry-After': String(LOGIN_RETRY_AFTER_SECONDS) },
+      );
+    }
     const body = await readJson(request);
     if (!(await verifyAdmin(kv, String(body.password ?? '')))) {
       return json({ error: 'Wrong password.' }, 401);
@@ -381,7 +411,12 @@ function loginPage(): string {
         const err = document.getElementById('login-error');
         err.hidden = true;
         const res = await fetch('/api/login', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ password }) });
-        if (!res.ok) { err.textContent = 'Wrong password.'; err.hidden = false; return; }
+        if (!res.ok) {
+          const data = await res.json().catch(() => ({}));
+          err.textContent = data.error || 'Wrong password.';
+          err.hidden = false;
+          return;
+        }
         location.reload();
       });
     </script>`,
