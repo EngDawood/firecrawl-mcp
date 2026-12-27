@@ -31,9 +31,31 @@ export class FakeKV {
 
 export type TestEnv = {
   FIRECRAWL_KEYS_KV: KVNamespace;
+  LOGIN_RATE_LIMITER?: { limit(options: { key: string }): Promise<{ success: boolean }> };
 };
 
-/** Wrap a FakeKV as the Worker's Env (test-only cast). */
-export function testEnv(kv: FakeKV): TestEnv {
-  return { FIRECRAWL_KEYS_KV: kv as unknown as KVNamespace };
+/**
+ * In-memory fake for the Cloudflare Rate Limiting binding, for tests only.
+ * Allows `allow` calls per key, then denies; records every key it saw.
+ */
+export class FakeRateLimiter {
+  readonly keys: string[] = [];
+  private counts = new Map<string, number>();
+
+  constructor(private readonly allow: number) {}
+
+  async limit(options: { key: string }): Promise<{ success: boolean }> {
+    this.keys.push(options.key);
+    const count = (this.counts.get(options.key) ?? 0) + 1;
+    this.counts.set(options.key, count);
+    return { success: count <= this.allow };
+  }
+}
+
+/** Wrap a FakeKV (and optional fake rate limiter) as the Worker's Env. */
+export function testEnv(kv: FakeKV, limiter?: FakeRateLimiter): TestEnv {
+  return {
+    FIRECRAWL_KEYS_KV: kv as unknown as KVNamespace,
+    ...(limiter ? { LOGIN_RATE_LIMITER: limiter } : {}),
+  };
 }

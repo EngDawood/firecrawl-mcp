@@ -11,7 +11,9 @@ with a **dashboard UI** to manage the keys.
   button each), append-only Add (one field, paste, Add — never re-enter old
   keys), per-key Remove and Enable/Disable.
 - Dashboard login: first visit sets an admin password (only a salted SHA-256
-  hash is stored in KV); later visits log in with a session cookie.
+  hash is stored in KV); later visits log in with a session cookie. Login
+  attempts are rate limited (5 per minute per client IP, `429` +
+  `Retry-After` after that) via Cloudflare's Workers Rate Limiting binding.
 - MCP endpoint (`POST /mcp`, Streamable HTTP, stateless): protected by a
   bearer token generated at setup, stored in KV, shown in the dashboard for
   the MCP client config. Requests without it get `401`.
@@ -182,8 +184,12 @@ npm run dev       # wrangler dev --local (miniflare KV), http://localhost:8787
   `wrangler.toml` is not a credential.
 - **Keys are shown in full in the dashboard by design** (the user asked for
   visible keys with Copy buttons). Anyone with the admin password can see
-  them — keep the password private, and note the dashboard has no rate
-  limiting on login attempts.
+  them — keep the password private. Login attempts are rate limited to
+  5 per minute per client IP (`LOGIN_RATE_LIMITER` in `wrangler.toml`);
+  Cloudflare's counts are approximate and per location, so this slows
+  guessing down rather than capping it strictly. The `namespace_id` in
+  `wrangler.toml` must be unique within the Cloudflare account — change
+  it if another Worker already uses it.
 - **Firecrawl credits are per-account, not per-key.** Two keys from the same
   account share one quota. Multi-key rotation only multiplies quota when the
   keys come from **different Firecrawl accounts** with independent balances.
